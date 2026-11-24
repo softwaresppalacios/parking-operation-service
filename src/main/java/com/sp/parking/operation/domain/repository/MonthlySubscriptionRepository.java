@@ -13,4 +13,6 @@ public interface MonthlySubscriptionRepository extends JpaRepository<MonthlySubs
   Optional<MonthlySubscription> findFirstByTenantIdAndPlateIgnoreCaseAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(UUID tenantId, String plate, LocalDate date);
   /** Mensualidades no canceladas que vencen entre las dos fechas, de todos los parqueaderos. */
   List<MonthlySubscription> findByActiveTrueAndExpiresAtBetweenOrderByExpiresAt(LocalDate from, LocalDate to);
+  /** Mensualidades vigentes de un tipo de vehiculo (para no eliminar un tipo en uso). */
+  long countByTenantIdAndVehicleTypeIgnoreCaseAndActiveTrueAndExpiresAtGreaterThanEqual(UUID tenantId, String vehicleType, LocalDate date);
 }

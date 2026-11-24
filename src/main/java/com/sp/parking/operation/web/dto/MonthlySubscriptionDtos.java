@@ -1,6 +1,5 @@
 package com.sp.parking.operation.web.dto;
 
-import com.sp.parking.operation.domain.model.VehicleType;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.*;
@@ -14,7 +13,7 @@ public final class MonthlySubscriptionDtos {
     String customerDocument,
     String customerPhone,
     @NotBlank String plate,
-    @NotNull VehicleType vehicleType,
+    @NotBlank(message = "Selecciona el tipo de vehículo") String vehicleType,
     @NotNull @DecimalMin("0.0") BigDecimal amount,
     String paymentMethod,
     @Size(max = 80, message = "La referencia del pago es demasiado larga") String onlineReference,
@@ -28,7 +27,7 @@ public final class MonthlySubscriptionDtos {
     @Size(max = 20, message = "La cédula es demasiado larga") String customerDocument,
     @Size(max = 20, message = "El celular es demasiado largo") String customerPhone,
     @NotBlank(message = "Ingresa la placa") String plate,
-    @NotNull(message = "Selecciona el tipo de vehículo") VehicleType vehicleType,
+    @NotBlank(message = "Selecciona el tipo de vehículo") String vehicleType,
     @NotNull(message = "Ingresa el valor mensual") @DecimalMin(value = "0.0", message = "El valor mensual no puede ser negativo") BigDecimal amount
   ) {}
 
@@ -52,7 +51,7 @@ public final class MonthlySubscriptionDtos {
     String customerDocument,
     String customerPhone,
     String plate,
-    VehicleType vehicleType,
+    String vehicleType,
     BigDecimal amount,
     String paymentMethod,
     LocalDate startsAt,

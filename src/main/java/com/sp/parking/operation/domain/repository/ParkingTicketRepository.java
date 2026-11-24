@@ -11,6 +11,8 @@ public interface ParkingTicketRepository extends JpaRepository<ParkingTicket, Lo
   Optional<ParkingTicket> findByTenantIdAndUuid(UUID tenantId, UUID uuid);
   Optional<ParkingTicket> findFirstByTenantIdAndPlateIgnoreCaseAndStatus(UUID tenantId, String plate, TicketStatus status);
   long countByTenantIdAndStatus(UUID tenantId, TicketStatus status);
+  /** Vehiculos de un tipo que siguen adentro (para no eliminar un tipo en uso). */
+  long countByTenantIdAndVehicleTypeIgnoreCaseAndStatus(UUID tenantId, String vehicleType, TicketStatus status);
   List<ParkingTicket> findByTenantIdAndCheckedInAtGreaterThanEqualAndCheckedInAtLessThanOrderByCheckedInAtDesc(UUID tenantId, Instant from, Instant to);
 }
 

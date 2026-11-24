@@ -4,6 +4,7 @@ import com.sp.parking.operation.domain.model.MonthlySubscription;
 import com.sp.parking.operation.domain.model.PaymentMethods;
 import com.sp.parking.operation.domain.repository.MonthlySubscriptionRepository;
 import com.sp.parking.operation.infraestructure.client.PaymentClient;
+import com.sp.parking.operation.infraestructure.client.PricingClient;
 import com.sp.parking.operation.web.dto.MonthlySubscriptionDtos.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,6 +34,7 @@ public class MonthlySubscriptionService {
 
   private final MonthlySubscriptionRepository repository;
   private final PaymentClient paymentClient;
+  private final PricingClient pricingClient;
 
   @Transactional(readOnly = true)
   public List<MonthlySubscriptionResponse> findAll(UUID tenantId) {
@@ -55,7 +57,7 @@ public class MonthlySubscriptionService {
       .customerDocument(blankToNull(request.customerDocument()))
       .customerPhone(blankToNull(request.customerPhone()))
       .plate(plate)
-      .vehicleType(request.vehicleType())
+      .vehicleType(pricingClient.vehicleType(tenantId, request.vehicleType()).code())
       .amount(request.amount())
       .paymentMethod(method)
       .startsAt(request.startsAt())
@@ -89,7 +91,10 @@ public class MonthlySubscriptionService {
     if (!Objects.equals(phone, subscription.getCustomerPhone())) subscription.setReminderError(null);
     subscription.setCustomerPhone(phone);
     subscription.setPlate(plate);
-    subscription.setVehicleType(request.vehicleType());
+    // Solo se valida contra el catalogo si cambia: una mensualidad de un tipo ya eliminado se puede seguir editando.
+    String vehicleType = request.vehicleType().trim().toUpperCase();
+    if (!vehicleType.equals(subscription.getVehicleType())) vehicleType = pricingClient.vehicleType(tenantId, vehicleType).code();
+    subscription.setVehicleType(vehicleType);
     subscription.setAmount(request.amount());
     subscription.setUpdatedAt(Instant.now());
     return toResponse(subscription);
@@ -167,7 +172,7 @@ public class MonthlySubscriptionService {
     if (amount == null || amount.signum() <= 0) return;
     paymentClient.register(tenantId, new PaymentClient.PaymentRequest(
       "MONTHLY", reference, amount, method, onlineReference,
-      subscription.getPlate(), subscription.getVehicleType() == null ? null : subscription.getVehicleType().name(), null, null,
+      subscription.getPlate(), subscription.getVehicleType(), null, null,
       description
     ));
   }

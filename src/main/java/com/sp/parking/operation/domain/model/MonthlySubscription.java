@@ -21,8 +21,9 @@ public class MonthlySubscription {
   private String customerPhone;
   @Column(nullable = false)
   private String plate;
-  @Enumerated(EnumType.STRING)
-  private VehicleType vehicleType;
+  /** Codigo del tipo de vehiculo (CAR, MOTORCYCLE, HEAVY, BICYCLE o uno creado por el parqueadero). */
+  @Column(length = 40)
+  private String vehicleType;
   @Column(nullable = false)
   private BigDecimal amount;
   private String paymentMethod;

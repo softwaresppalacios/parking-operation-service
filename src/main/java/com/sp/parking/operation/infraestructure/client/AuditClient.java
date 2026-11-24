@@ -66,7 +66,11 @@ public class AuditClient {
       case "MOTORCYCLE" -> "Moto";
       case "HEAVY" -> "Carga pesada";
       case "BICYCLE" -> "Bicicleta";
-      default -> String.valueOf(type);
+      // Tipos creados por el parqueadero: CAMIONETA_4X4 -> Camioneta 4x4
+      default -> {
+        String text = String.valueOf(type).replace('_', ' ').toLowerCase(Locale.ROOT);
+        yield text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1);
+      }
     };
   }
 

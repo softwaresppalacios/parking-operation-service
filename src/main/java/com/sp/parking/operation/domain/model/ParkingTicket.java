@@ -18,8 +18,9 @@ public class ParkingTicket {
   private UUID tenantId;
   @Column(nullable = false)
   private String plate;
-  @Enumerated(EnumType.STRING)
-  private VehicleType vehicleType;
+  /** Codigo del tipo de vehiculo (CAR, MOTORCYCLE, HEAVY, BICYCLE o uno creado por el parqueadero). */
+  @Column(length = 40)
+  private String vehicleType;
   private String driverPhone;
   private String driverName;
   private String driverDocument;

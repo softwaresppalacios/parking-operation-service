@@ -9,6 +9,13 @@ ALTER TABLE IF EXISTS parking_operation_service.parking_ticket
 ALTER TABLE IF EXISTS parking_operation_service.parking_ticket
   ADD COLUMN IF NOT EXISTS monthly_subscription boolean NOT NULL DEFAULT false;
 
+-- Tipos de vehiculo configurables por parqueadero: el ticket guarda el codigo del tipo (CAR, MOTORCYCLE o uno
+-- creado en Configuracion, p. ej. CAMIONETA). Se quita la restriccion que Hibernate creo con los 4 tipos fijos.
+ALTER TABLE IF EXISTS parking_operation_service.parking_ticket
+  DROP CONSTRAINT IF EXISTS parking_ticket_vehicle_type_check;
+ALTER TABLE IF EXISTS parking_operation_service.monthly_subscription
+  DROP CONSTRAINT IF EXISTS monthly_subscription_vehicle_type_check;
+
 CREATE TABLE IF NOT EXISTS parking_operation_service.monthly_subscription (
   id BIGSERIAL PRIMARY KEY,
   uuid UUID NOT NULL UNIQUE,

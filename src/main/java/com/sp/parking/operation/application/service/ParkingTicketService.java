@@ -33,7 +33,8 @@ public class ParkingTicketService {
 
   @Transactional
   public TicketResponse checkIn(UUID tenantId, CheckInRequest request) {
-    VehicleType type = request.vehicleType() == null ? VehicleType.CAR : request.vehicleType();
+    // Tipo del catalogo del parqueadero: su categoria decide espacio (carro/moto) y si guarda llaves o cascos.
+    PricingClient.VehicleTypeInfo type = pricingClient.vehicleType(tenantId, request.vehicleType());
     resourceService.ensureDefaults(tenantId);
     TenantConfigurationClient.BranchResources config = tenantConfigurationClient.findBranchResources(tenantId);
     String normalizedPlate = normalizePlate(request.plate());
@@ -50,10 +51,10 @@ public class ParkingTicketService {
     ParkingResource space = config.manageResources() ? reserveSpace(tenantId, type, request.spaceCode(), normalizedPlate) : null;
     ParkingResource keySlot = null;
     List<String> helmetLockers = List.of();
-    if (config.manageResources() && type.requiresKeySlot()) {
+    if (config.manageResources() && !type.motorcycleLike()) {
       keySlot = reserveOptionalResource(tenantId, ResourceKind.KEY_SLOT, request.keySlotCode(), normalizedPlate, "Key slot is not available");
     }
-    if (config.manageResources() && (type == VehicleType.MOTORCYCLE || type == VehicleType.BICYCLE)) {
+    if (config.manageResources() && type.motorcycleLike()) {
       helmetLockers = requestedHelmetLockers(request, type).stream()
         .map(code -> reserveOptionalResource(tenantId, ResourceKind.HELMET_LOCKER, code, normalizedPlate, "El casillero de casco " + code + " no está disponible"))
         .map(ParkingResource::getCode)
@@ -63,7 +64,7 @@ public class ParkingTicketService {
     ParkingTicket ticket = ParkingTicket.builder()
       .tenantId(tenantId)
       .plate(normalizedPlate)
-      .vehicleType(type)
+      .vehicleType(type.code())
       .driverPhone(request.driverPhone())
       .driverName(blankToNull(request.driverName()))
       .driverDocument(blankToNull(request.driverDocument()))
@@ -122,7 +123,7 @@ public class ParkingTicketService {
         : null;
       paymentClient.register(tenantId, new PaymentClient.PaymentRequest(
         "PARKING", ticket.getUuid(), amount, method, request.onlineReference(),
-        ticket.getPlate(), ticket.getVehicleType().name(), ticket.getCheckedInAt(), checkedOutAt, description
+        ticket.getPlate(), ticket.getVehicleType(), ticket.getCheckedInAt(), checkedOutAt, description
       ));
     }
     return mapper.toResponse(ticket);
@@ -156,8 +157,8 @@ public class ParkingTicketService {
       .stream().map(mapper::toResponse).toList();
   }
 
-  private ParkingResource reserveSpace(UUID tenantId, VehicleType type, String requestedCode, String plate) {
-    VehicleType spaceType = type.usesMotorcycleSpace() ? VehicleType.MOTORCYCLE : VehicleType.CAR;
+  private ParkingResource reserveSpace(UUID tenantId, PricingClient.VehicleTypeInfo type, String requestedCode, String plate) {
+    VehicleType spaceType = type.motorcycleLike() ? VehicleType.MOTORCYCLE : VehicleType.CAR;
     ParkingResource resource = requestedCode == null || requestedCode.isBlank()
       ? resourceRepository.findFirstByTenantIdAndKindAndVehicleTypeAndOccupiedFalseAndReservedFalseOrderByCode(tenantId, ResourceKind.PARKING_SPACE, spaceType)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "No parking spaces available for vehicle type"))
@@ -175,7 +176,7 @@ public class ParkingTicketService {
   }
 
   /** Casilleros de casco pedidos (uno por casco), sin repetidos: hasta 2 para motos y 1 para bicicletas. */
-  private List<String> requestedHelmetLockers(CheckInRequest request, VehicleType type) {
+  private List<String> requestedHelmetLockers(CheckInRequest request, PricingClient.VehicleTypeInfo type) {
     List<String> codes = Stream.concat(
         Stream.ofNullable(request.helmetLockerCode()),
         request.helmetLockerCodes() == null ? Stream.empty() : request.helmetLockerCodes().stream()
@@ -184,11 +185,11 @@ public class ParkingTicketService {
       .map(code -> code.trim().toUpperCase(Locale.ROOT))
       .distinct()
       .toList();
-    int max = type == VehicleType.MOTORCYCLE ? 2 : 1;
+    int max = type.maxHelmets();
     if (codes.size() > max) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, type == VehicleType.MOTORCYCLE
-        ? "Una moto puede guardar máximo 2 cascos"
-        : "Una bicicleta puede usar un solo casillero de casco");
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, max == 1
+        ? "Una bicicleta puede usar un solo casillero de casco"
+        : "Se pueden guardar máximo " + max + " cascos por vehículo");
     }
     return codes;
   }
