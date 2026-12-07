@@ -11,7 +11,8 @@ import java.util.UUID;
 public final class TicketDtos {
   private TicketDtos() {}
   public record CheckInRequest(
-    @NotBlank String plate,
+    /** Obligatoria salvo en tipos sin placa (bicicletas...), que piden la cedula del dueño. */
+    @Size(max = 12, message = "La placa es demasiado larga") String plate,
     String vehicleType,
     String driverPhone,
     @Size(max = 120, message = "El nombre es demasiado largo") String driverName,

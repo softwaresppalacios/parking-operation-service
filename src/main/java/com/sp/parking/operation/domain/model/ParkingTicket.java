@@ -16,7 +16,7 @@ public class ParkingTicket {
   private UUID uuid;
   @Column(nullable = false)
   private UUID tenantId;
-  @Column(nullable = false)
+  /** Null en vehiculos sin placa (bicicletas...): esos se identifican por driverDocument. */
   private String plate;
   /** Codigo del tipo de vehiculo (CAR, MOTORCYCLE, HEAVY, BICYCLE o uno creado por el parqueadero). */
   @Column(length = 40)

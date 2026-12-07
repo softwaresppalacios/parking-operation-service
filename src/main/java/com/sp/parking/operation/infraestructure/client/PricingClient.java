@@ -46,7 +46,7 @@ public class PricingClient {
   }
 
   /** Tipo de vehiculo del catalogo del parqueadero: CAR = espacios de carro y llaves; MOTORCYCLE = espacios de moto y cascos. */
-  public record VehicleTypeInfo(String code, String displayName, String category) {
+  public record VehicleTypeInfo(String code, String displayName, String category, boolean requiresPlate) {
     public boolean motorcycleLike() { return "MOTORCYCLE".equals(category); }
     /** Cascos que puede dejar: la bicicleta uno, las motos (y tipos "como moto") hasta dos. */
     public int maxHelmets() { return "BICYCLE".equals(code) ? 1 : 2; }
@@ -68,19 +68,20 @@ public class PricingClient {
         .retrieve()
         .body(Catalog.class);
     } catch (RestClientException ex) {
-      if (BASE_CATEGORIES.containsKey(normalized)) return new VehicleTypeInfo(normalized, normalized, BASE_CATEGORIES.get(normalized));
+      if (BASE_CATEGORIES.containsKey(normalized)) return new VehicleTypeInfo(normalized, normalized, BASE_CATEGORIES.get(normalized), !"BICYCLE".equals(normalized));
       throw new ResponseStatusException(SERVICE_UNAVAILABLE, "No se pudo consultar el tipo de vehículo; intenta de nuevo");
     }
     return (catalog == null || catalog.rules() == null ? List.<CatalogRule>of() : catalog.rules()).stream()
       .filter(rule -> normalized.equalsIgnoreCase(rule.vehicleType()))
       .findFirst()
       .map(rule -> new VehicleTypeInfo(normalized, rule.displayName(),
-        rule.category() != null ? rule.category() : BASE_CATEGORIES.getOrDefault(normalized, "CAR")))
+        rule.category() != null ? rule.category() : BASE_CATEGORIES.getOrDefault(normalized, "CAR"),
+        rule.requiresPlate() != null ? rule.requiresPlate() : !"BICYCLE".equals(normalized)))
       .orElseThrow(() -> new ResponseStatusException(BAD_REQUEST, "Ese tipo de vehículo no existe o fue eliminado en Configuración"));
   }
 
   record Catalog(List<CatalogRule> rules) {}
-  record CatalogRule(String vehicleType, String displayName, String category) {}
+  record CatalogRule(String vehicleType, String displayName, String category, Boolean requiresPlate) {}
   record PricingRequest(UUID ticketUuid, String vehicleType, Instant checkedInAt, boolean lostTicket) {}
   record PricingResult(BigDecimal total) {}
 }

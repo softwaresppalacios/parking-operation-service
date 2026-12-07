@@ -30,6 +30,9 @@ services:
     base-url: ${PRICING_SERVICE_URL:http://localhost:8083/api}
   payment-cash:
     base-url: ${PAYMENT_SERVICE_URL:http://localhost:8084/api}
+  subscription:
+    # subscription-service: saldo de entradas del parqueadero (modelo de recargas).
+    base-url: ${SUBSCRIPTION_SERVICE_URL:http://localhost:8086/api}
 whatsapp:
   # Sin token o sin numero el envio queda desactivado y la entrada se registra igual.
   # WHATSAPP_ENABLED=false pausa el envio (p. ej. mientras Meta revisa la plantilla) sin borrar el token.

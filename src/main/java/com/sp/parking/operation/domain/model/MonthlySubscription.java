@@ -19,7 +19,7 @@ public class MonthlySubscription {
   private String customerName;
   private String customerDocument;
   private String customerPhone;
-  @Column(nullable = false)
+  /** Null en vehiculos sin placa: la mensualidad se identifica por customerDocument y el tipo. */
   private String plate;
   /** Codigo del tipo de vehiculo (CAR, MOTORCYCLE, HEAVY, BICYCLE o uno creado por el parqueadero). */
   @Column(length = 40)

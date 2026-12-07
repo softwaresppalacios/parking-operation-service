@@ -35,7 +35,7 @@ public class MonthlyPaymentNotifier {
     if (!enabled || paidAmount == null || paidAmount.signum() <= 0) return null;
     String phone = subscription.customerPhone();
     if (phone == null || phone.isBlank()) return null;
-    WhatsappClient.Result result = whatsapp.sendTemplate(templateName, phone, List.of(subscription.customerName(), displayPlate(subscription.plate())));
+    WhatsappClient.Result result = whatsapp.sendTemplate(templateName, phone, List.of(subscription.customerName(), subscription.plate() == null ? "Sin placa" : displayPlate(subscription.plate())));
     return new WhatsappStatus(result.sent(), result.error());
   }
 

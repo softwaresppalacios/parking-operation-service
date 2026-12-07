@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import com.sp.parking.operation.infraestructure.client.AuditClient;
+import com.sp.parking.operation.domain.model.VehicleLabels;
 import org.springframework.format.annotation.DateTimeFormat;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -26,8 +27,9 @@ public class TicketController {
   @PostMapping("/check-in")
   public CheckInResponse checkIn(@RequestHeader("X-Tenant-Id") UUID tenantId, @Valid @RequestBody CheckInRequest request) {
     TicketResponse ticket = ticketService.checkIn(tenantId, request);
-    auditClient.record(tenantId, "CHECK_IN", "TICKET", ticket.code() + " · " + ticket.plate(), String.join(" · ",
-      "Placa " + ticket.plate(),
+    String vehicle = VehicleLabels.label(ticket.plate(), ticket.driverDocument());
+    auditClient.record(tenantId, "CHECK_IN", "TICKET", ticket.code() + " · " + vehicle, String.join(" · ",
+      ticket.plate() == null ? vehicle : "Placa " + ticket.plate(),
       AuditClient.vehicle(ticket.vehicleType()),
       "Espacio " + (ticket.spaceCode() == null ? "sin asignar" : ticket.spaceCode()),
       ticket.monthlySubscription() ? "Mensualidad" : "Cobro por tiempo"));
@@ -63,13 +65,20 @@ public class TicketController {
         // El descuento queda auditado con su monto y motivo: quien lo aplico es el usuario de la sesion.
         + (ticket.discountAmount() == null ? "" : " · Descuento " + AuditClient.money(ticket.discountAmount())
           + (ticket.discountReason() == null ? "" : " (" + ticket.discountReason() + ")"));
-    auditClient.record(tenantId, "CHECK_OUT", "TICKET", ticket.code() + " · " + ticket.plate(), "Placa " + ticket.plate() + " · " + charge);
+    String vehicle = VehicleLabels.label(ticket.plate(), ticket.driverDocument());
+    auditClient.record(tenantId, "CHECK_OUT", "TICKET", ticket.code() + " · " + vehicle, (ticket.plate() == null ? vehicle : "Placa " + ticket.plate()) + " · " + charge);
     return ticket;
   }
 
   @GetMapping("/by-plate/{plate}")
   public TicketResponse byPlate(@RequestHeader("X-Tenant-Id") UUID tenantId, @PathVariable("plate") String plate) {
     return ticketService.findActiveByPlate(tenantId, plate);
+  }
+
+  /** Vehiculos adentro con esa cedula: busqueda de bicicletas y demas tipos sin placa. */
+  @GetMapping("/by-document/{document}")
+  public List<TicketResponse> byDocument(@RequestHeader("X-Tenant-Id") UUID tenantId, @PathVariable("document") String document) {
+    return ticketService.findActiveByDocument(tenantId, document);
   }
 
   @GetMapping("/active")

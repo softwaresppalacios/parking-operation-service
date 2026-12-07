@@ -12,7 +12,8 @@ public final class MonthlySubscriptionDtos {
     @NotBlank String customerName,
     String customerDocument,
     String customerPhone,
-    @NotBlank String plate,
+    /** Vacia en tipos sin placa: entonces la cedula es obligatoria. */
+    String plate,
     @NotBlank(message = "Selecciona el tipo de vehículo") String vehicleType,
     @NotNull @DecimalMin("0.0") BigDecimal amount,
     String paymentMethod,
@@ -26,7 +27,7 @@ public final class MonthlySubscriptionDtos {
     @NotBlank(message = "Ingresa el nombre del cliente") @Size(max = 120) String customerName,
     @Size(max = 20, message = "La cédula es demasiado larga") String customerDocument,
     @Size(max = 20, message = "El celular es demasiado largo") String customerPhone,
-    @NotBlank(message = "Ingresa la placa") String plate,
+    String plate,
     @NotBlank(message = "Selecciona el tipo de vehículo") String vehicleType,
     @NotNull(message = "Ingresa el valor mensual") @DecimalMin(value = "0.0", message = "El valor mensual no puede ser negativo") BigDecimal amount
   ) {}

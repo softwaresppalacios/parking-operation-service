@@ -4,6 +4,7 @@ import com.sp.parking.operation.application.mapper.TicketMapper;
 import com.sp.parking.operation.domain.model.*;
 import com.sp.parking.operation.domain.repository.*;
 import com.sp.parking.operation.infraestructure.client.PaymentClient;
+import com.sp.parking.operation.infraestructure.client.SubscriptionClient;
 import com.sp.parking.operation.infraestructure.client.PricingClient;
 import com.sp.parking.operation.web.dto.TicketDtos.*;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class ParkingTicketService {
   private final PaymentClient paymentClient;
   private final TicketMapper mapper;
   private final MonthlySubscriptionRepository monthlyRepository;
+  private final SubscriptionClient subscriptionClient;
 
   @Transactional
   public TicketResponse checkIn(UUID tenantId, CheckInRequest request) {
@@ -37,26 +39,43 @@ public class ParkingTicketService {
     PricingClient.VehicleTypeInfo type = pricingClient.vehicleType(tenantId, request.vehicleType());
     resourceService.ensureDefaults(tenantId);
     TenantConfigurationClient.BranchResources config = tenantConfigurationClient.findBranchResources(tenantId);
-    String normalizedPlate = normalizePlate(request.plate());
-    ticketRepository.findFirstByTenantIdAndPlateIgnoreCaseAndStatus(tenantId, normalizedPlate, TicketStatus.ACTIVE)
-      .ifPresent(t -> { throw new ResponseStatusException(HttpStatus.CONFLICT, "Vehicle already has an active ticket"); });
+    // Tipos sin placa (bicicletas...): la placa no se pide y el vehiculo se identifica por la cedula del dueño.
+    String document = VehicleLabels.normalizeDocument(request.driverDocument());
+    String normalizedPlate;
+    if (type.requiresPlate()) {
+      normalizedPlate = normalizePlate(request.plate());
+      if (normalizedPlate.length() < 3) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ingresa la placa del vehículo");
+      ticketRepository.findFirstByTenantIdAndPlateIgnoreCaseAndStatus(tenantId, normalizedPlate, TicketStatus.ACTIVE)
+        .ifPresent(t -> { throw new ResponseStatusException(HttpStatus.CONFLICT, "Vehicle already has an active ticket"); });
+    } else {
+      normalizedPlate = null;
+      if (document == null) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este tipo de vehículo no tiene placa: ingresa la cédula del dueño para registrarlo y buscarlo a la salida");
+      }
+      ticketRepository.findFirstByTenantIdAndDriverDocumentAndVehicleTypeIgnoreCaseAndPlateIsNullAndStatus(tenantId, document, type.code(), TicketStatus.ACTIVE)
+        .ifPresent(t -> { throw new ResponseStatusException(HttpStatus.CONFLICT, "La cédula " + document + " ya tiene un vehículo de este tipo adentro"); });
+    }
+    String label = VehicleLabels.label(normalizedPlate, document);
     if (request.monthlySubscription()) {
       // Una mensualidad cancelada o vencida no da derecho a entrar sin cobro.
-      monthlyRepository.findFirstByTenantIdAndPlateIgnoreCaseAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(
-          tenantId, normalizedPlate, LocalDate.now(ZoneId.of("America/Bogota")))
+      LocalDate today = LocalDate.now(ZoneId.of("America/Bogota"));
+      (normalizedPlate != null
+        ? monthlyRepository.findFirstByTenantIdAndPlateIgnoreCaseAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(tenantId, normalizedPlate, today)
+        : monthlyRepository.findFirstByTenantIdAndCustomerDocumentAndVehicleTypeIgnoreCaseAndPlateIsNullAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(tenantId, document, type.code(), today))
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
-          "La placa " + normalizedPlate + " no tiene una mensualidad vigente; regístrala con cobro por hora o renueva la mensualidad"));
+          (normalizedPlate != null ? "La placa " + normalizedPlate : "La cédula " + document + " (" + type.displayName() + ")")
+            + " no tiene una mensualidad vigente; regístrala con cobro normal o renueva la mensualidad"));
     }
 
-    ParkingResource space = config.manageResources() ? reserveSpace(tenantId, type, request.spaceCode(), normalizedPlate) : null;
+    ParkingResource space = config.manageResources() ? reserveSpace(tenantId, type, request.spaceCode(), label) : null;
     ParkingResource keySlot = null;
     List<String> helmetLockers = List.of();
     if (config.manageResources() && !type.motorcycleLike()) {
-      keySlot = reserveOptionalResource(tenantId, ResourceKind.KEY_SLOT, request.keySlotCode(), normalizedPlate, "Key slot is not available");
+      keySlot = reserveOptionalResource(tenantId, ResourceKind.KEY_SLOT, request.keySlotCode(), label, "Key slot is not available");
     }
     if (config.manageResources() && type.motorcycleLike()) {
       helmetLockers = requestedHelmetLockers(request, type).stream()
-        .map(code -> reserveOptionalResource(tenantId, ResourceKind.HELMET_LOCKER, code, normalizedPlate, "El casillero de casco " + code + " no está disponible"))
+        .map(code -> reserveOptionalResource(tenantId, ResourceKind.HELMET_LOCKER, code, label, "El casillero de casco " + code + " no está disponible"))
         .map(ParkingResource::getCode)
         .toList();
     }
@@ -67,14 +86,18 @@ public class ParkingTicketService {
       .vehicleType(type.code())
       .driverPhone(request.driverPhone())
       .driverName(blankToNull(request.driverName()))
-      .driverDocument(blankToNull(request.driverDocument()))
+      .driverDocument(document)
       .spaceCode(space == null ? normalizeOptionalCode(request.spaceCode()) : space.getCode())
       .keySlotCode(keySlot == null ? null : keySlot.getCode())
       .helmetLockerCode(helmetLockers.isEmpty() ? null : helmetLockers.get(0))
       .secondHelmetLockerCode(helmetLockers.size() > 1 ? helmetLockers.get(1) : null)
       .monthlySubscription(request.monthlySubscription())
       .build();
-    return mapper.toResponse(ticketRepository.save(ticket));
+    ParkingTicket saved = ticketRepository.save(ticket);
+    // Modelo de recargas: cada vehiculo que entra descuenta 1 entrada del saldo, sin importar el tiempo que se quede (las mensualidades ya se cobraron al venderlas).
+    // Sin saldo, y con el control activado, la entrada se revierte completa (espacio, llaves y casilleros incluidos).
+    if (!request.monthlySubscription()) subscriptionClient.consumeEntry(tenantId, saved.getUuid(), VehicleLabels.key(normalizedPlate, document));
+    return mapper.toResponse(saved);
   }
 
   /**
@@ -123,7 +146,9 @@ public class ParkingTicketService {
         : null;
       paymentClient.register(tenantId, new PaymentClient.PaymentRequest(
         "PARKING", ticket.getUuid(), amount, method, request.onlineReference(),
-        ticket.getPlate(), ticket.getVehicleType(), ticket.getCheckedInAt(), checkedOutAt, description
+        ticket.getPlate(), ticket.getVehicleType(), ticket.getCheckedInAt(), checkedOutAt,
+        // Sin placa, la caja ve la cedula del dueño en la descripcion.
+        ticket.getPlate() == null ? join(VehicleLabels.label(null, ticket.getDriverDocument()), description) : description
       ));
     }
     return mapper.toResponse(ticket);
@@ -134,6 +159,19 @@ public class ParkingTicketService {
     return ticketRepository.findFirstByTenantIdAndPlateIgnoreCaseAndStatus(tenantId, normalizePlate(plate), TicketStatus.ACTIVE)
       .map(mapper::toResponse)
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Active vehicle not found"));
+  }
+
+  /** Vehiculos adentro registrados con esa cedula: asi se buscan a la salida los que no tienen placa. */
+  @Transactional(readOnly = true)
+  public List<TicketResponse> findActiveByDocument(UUID tenantId, String document) {
+    String normalized = VehicleLabels.normalizeDocument(document);
+    if (normalized == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ingresa la cédula");
+    return ticketRepository.findByTenantIdAndDriverDocumentAndStatusOrderByCheckedInAtDesc(tenantId, normalized, TicketStatus.ACTIVE)
+      .stream().map(mapper::toResponse).toList();
+  }
+
+  private static String join(String first, String second) {
+    return second == null || second.isBlank() ? first : first + " · " + second;
   }
 
   @Transactional(readOnly = true)

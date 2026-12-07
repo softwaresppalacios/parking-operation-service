@@ -51,7 +51,7 @@ public class TicketNotificationService {
       ticket.getDriverName(),
       ticket.getDriverDocument(),
       ticket.getSpaceCode() == null || ticket.getSpaceCode().isBlank() ? "Sin asignar" : ticket.getSpaceCode(),
-      displayPlate(ticket.getPlate()),
+      ticket.getPlate() == null ? "Sin placa" : displayPlate(ticket.getPlate()),
       WHEN.format(ticket.getCheckedInAt())
     ));
     return new WhatsappStatus(result.sent(), result.error());

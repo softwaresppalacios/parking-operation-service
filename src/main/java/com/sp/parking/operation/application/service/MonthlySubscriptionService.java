@@ -2,9 +2,11 @@ package com.sp.parking.operation.application.service;
 
 import com.sp.parking.operation.domain.model.MonthlySubscription;
 import com.sp.parking.operation.domain.model.PaymentMethods;
+import com.sp.parking.operation.domain.model.VehicleLabels;
 import com.sp.parking.operation.domain.repository.MonthlySubscriptionRepository;
 import com.sp.parking.operation.infraestructure.client.PaymentClient;
 import com.sp.parking.operation.infraestructure.client.PricingClient;
+import com.sp.parking.operation.infraestructure.client.SubscriptionClient;
 import com.sp.parking.operation.web.dto.MonthlySubscriptionDtos.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -35,6 +37,7 @@ public class MonthlySubscriptionService {
   private final MonthlySubscriptionRepository repository;
   private final PaymentClient paymentClient;
   private final PricingClient pricingClient;
+  private final SubscriptionClient subscriptionClient;
 
   @Transactional(readOnly = true)
   public List<MonthlySubscriptionResponse> findAll(UUID tenantId) {
@@ -49,21 +52,29 @@ public class MonthlySubscriptionService {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha de inicio no puede ser anterior a hoy");
     }
     String method = paymentMethod(request.paymentMethod());
-    String plate = normalizePlate(request.plate());
-    ensureNoOtherActive(tenantId, plate, null);
+    PricingClient.VehicleTypeInfo type = pricingClient.vehicleType(tenantId, request.vehicleType());
+    String document = VehicleLabels.normalizeDocument(request.customerDocument());
+    String plate = identify(type.requiresPlate(), request.plate(), document);
+    ensureNoOtherActive(tenantId, plate, document, type.code(), null);
     MonthlySubscription subscription = MonthlySubscription.builder()
       .tenantId(tenantId)
       .customerName(request.customerName().trim())
-      .customerDocument(blankToNull(request.customerDocument()))
+      .customerDocument(document)
       .customerPhone(blankToNull(request.customerPhone()))
       .plate(plate)
-      .vehicleType(pricingClient.vehicleType(tenantId, request.vehicleType()).code())
+      .vehicleType(type.code())
       .amount(request.amount())
       .paymentMethod(method)
       .startsAt(request.startsAt())
       .expiresAt(request.startsAt().plusMonths(request.months() == null ? 1 : request.months()))
       .build();
     MonthlySubscription saved = repository.save(subscription);
+    // Modelo de recargas: cada mes vendido descuenta del saldo de entradas del parqueadero (antes de cobrar en caja,
+    // para que sin saldo no quede un pago registrado de una mensualidad que no se creo). La referencia es fija por
+    // placa y periodo: si se reintenta la misma venta no se descuenta dos veces.
+    subscriptionClient.chargeMonthly(tenantId, request.months() == null ? 1 : request.months(),
+      "monthly:" + VehicleLabels.key(saved.getPlate(), saved.getCustomerDocument()) + ":" + saved.getStartsAt() + ":" + saved.getExpiresAt(),
+      VehicleLabels.key(saved.getPlate(), saved.getCustomerDocument()));
     registerPayment(tenantId, saved, saved.getUuid(), saved.getAmount(), method, request.onlineReference(),
       "Mensualidad " + DAY.format(saved.getStartsAt()) + " al " + DAY.format(saved.getExpiresAt()));
     return toResponse(saved);
@@ -81,19 +92,29 @@ public class MonthlySubscriptionService {
     if (!subscription.isActive()) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "No se puede editar una mensualidad cancelada");
     }
-    String plate = normalizePlate(request.plate());
-    if (plate.length() < 5) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ingresa una placa válida");
-    if (!plate.equals(subscription.getPlate())) ensureNoOtherActive(tenantId, plate, subscription.getUuid());
+    // Solo se valida contra el catalogo si cambia el tipo: una mensualidad de un tipo ya eliminado se puede seguir
+    // editando, y con el mismo tipo se conserva si se identifica por placa o por cedula.
+    String vehicleType = request.vehicleType().trim().toUpperCase();
+    boolean requiresPlate = subscription.getPlate() != null;
+    if (!vehicleType.equals(subscription.getVehicleType())) {
+      PricingClient.VehicleTypeInfo type = pricingClient.vehicleType(tenantId, vehicleType);
+      vehicleType = type.code();
+      requiresPlate = type.requiresPlate();
+    }
+    String document = VehicleLabels.normalizeDocument(request.customerDocument());
+    String plate = identify(requiresPlate, request.plate(), document);
+    if (plate != null && plate.length() < 5) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ingresa una placa válida");
+    boolean sameVehicle = vehicleType.equals(subscription.getVehicleType()) && (plate != null
+      ? plate.equals(subscription.getPlate())
+      : Objects.equals(document, subscription.getCustomerDocument()));
+    if (!sameVehicle) ensureNoOtherActive(tenantId, plate, document, vehicleType, subscription.getUuid());
     subscription.setCustomerName(request.customerName().trim());
-    subscription.setCustomerDocument(blankToNull(request.customerDocument()));
+    subscription.setCustomerDocument(document);
     String phone = blankToNull(request.customerPhone());
     // Con otro celular el error del recordatorio anterior ya no aplica; se reintenta en la siguiente pasada.
     if (!Objects.equals(phone, subscription.getCustomerPhone())) subscription.setReminderError(null);
     subscription.setCustomerPhone(phone);
     subscription.setPlate(plate);
-    // Solo se valida contra el catalogo si cambia: una mensualidad de un tipo ya eliminado se puede seguir editando.
-    String vehicleType = request.vehicleType().trim().toUpperCase();
-    if (!vehicleType.equals(subscription.getVehicleType())) vehicleType = pricingClient.vehicleType(tenantId, vehicleType).code();
     subscription.setVehicleType(vehicleType);
     subscription.setAmount(request.amount());
     subscription.setUpdatedAt(Instant.now());
@@ -133,6 +154,8 @@ public class MonthlySubscriptionService {
     // Cada renovacion es un cobro nuevo: caja no registra dos veces la misma referencia, asi que la renovacion
     // no puede usar el uuid de la mensualidad (ese es el de la venta). Se deriva uno fijo por periodo renovado.
     UUID renewalReference = UUID.nameUUIDFromBytes(("renew:" + subscription.getUuid() + ":" + newExpiry).getBytes(StandardCharsets.UTF_8));
+    subscriptionClient.chargeMonthly(tenantId, months, "renew:" + subscription.getUuid() + ":" + newExpiry,
+      VehicleLabels.key(subscription.getPlate(), subscription.getCustomerDocument()));
     registerPayment(tenantId, subscription, renewalReference, amount, method, request.onlineReference(),
       "Renovación mensualidad " + DAY.format(periodStart) + " al " + DAY.format(newExpiry));
     return toResponse(subscription);
@@ -159,12 +182,32 @@ public class MonthlySubscriptionService {
       tenantId, normalizePlate(plate), LocalDate.now(BOGOTA));
   }
 
-  private void ensureNoOtherActive(UUID tenantId, String plate, UUID exceptUuid) {
-    currentFor(tenantId, plate)
+  /**
+   * Placa normalizada, o null si el tipo no tiene placa (entonces la cedula es obligatoria: es lo que identifica
+   * la mensualidad en la entrada).
+   */
+  private String identify(boolean requiresPlate, String rawPlate, String document) {
+    if (requiresPlate) {
+      String plate = normalizePlate(rawPlate);
+      if (plate.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ingresa la placa");
+      return plate;
+    }
+    if (document == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este tipo de vehículo no tiene placa: ingresa la cédula del cliente");
+    }
+    return null;
+  }
+
+  private void ensureNoOtherActive(UUID tenantId, String plate, String document, String vehicleType, UUID exceptUuid) {
+    LocalDate today = LocalDate.now(BOGOTA);
+    (plate != null
+      ? repository.findFirstByTenantIdAndPlateIgnoreCaseAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(tenantId, plate, today)
+      : repository.findFirstByTenantIdAndCustomerDocumentAndVehicleTypeIgnoreCaseAndPlateIsNullAndActiveTrueAndExpiresAtGreaterThanEqualOrderByExpiresAtDesc(tenantId, document, vehicleType, today))
       .filter(existing -> !existing.getUuid().equals(exceptUuid))
       .ifPresent(existing -> {
+        String who = plate != null ? "La placa " + plate : "La cédula " + document + " (vehículo sin placa)";
         throw new ResponseStatusException(HttpStatus.CONFLICT,
-          "La placa " + plate + " ya tiene una mensualidad vigente hasta el " + DAY.format(existing.getExpiresAt()) + "; renuévala en lugar de crear otra");
+          who + " ya tiene una mensualidad vigente hasta el " + DAY.format(existing.getExpiresAt()) + "; renuévala en lugar de crear otra");
       });
   }
 
@@ -173,7 +216,7 @@ public class MonthlySubscriptionService {
     paymentClient.register(tenantId, new PaymentClient.PaymentRequest(
       "MONTHLY", reference, amount, method, onlineReference,
       subscription.getPlate(), subscription.getVehicleType(), null, null,
-      description
+      subscription.getPlate() == null ? VehicleLabels.label(null, subscription.getCustomerDocument()) + " · " + description : description
     ));
   }
 

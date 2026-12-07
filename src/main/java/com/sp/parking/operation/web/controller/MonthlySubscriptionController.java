@@ -92,7 +92,7 @@ public class MonthlySubscriptionController {
   }
 
   private void audit(UUID tenantId, String action, MonthlySubscriptionResponse subscription, String details) {
-    auditClient.record(tenantId, action, "MONTHLY", subscription.plate(), details);
+    auditClient.record(tenantId, action, "MONTHLY", com.sp.parking.operation.domain.model.VehicleLabels.label(subscription.plate(), subscription.customerDocument()), details);
   }
 
   private void requireManager(String role, String action) {

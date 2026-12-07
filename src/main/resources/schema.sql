@@ -35,3 +35,9 @@ CREATE TABLE IF NOT EXISTS parking_operation_service.monthly_subscription (
 
 ALTER TABLE IF EXISTS parking_operation_service.monthly_subscription
   ADD COLUMN IF NOT EXISTS payment_method VARCHAR(255);
+
+-- Vehiculos sin placa (bicicletas y tipos configurados "sin placa"): se identifican por la cedula del dueño.
+ALTER TABLE IF EXISTS parking_operation_service.parking_ticket
+  ALTER COLUMN plate DROP NOT NULL;
+ALTER TABLE IF EXISTS parking_operation_service.monthly_subscription
+  ALTER COLUMN plate DROP NOT NULL;
